@@ -42,10 +42,14 @@
 %   The optional timeout (in seconds, default Inf) is a wall-clock budget
 %   for the WHOLE task of each run, measured from the start of the run
 %   (initial simulation and abstraction included). It is checked, like
-%   n_refinement_rounds, before starting a refinement round: no new round
-%   is started once the elapsed time reaches the timeout, but a round that
-%   has already started is completed (the time of a run can therefore
-%   exceed the timeout by at most one round).
+%   n_refinement_rounds, before starting a refinement round, and again after
+%   the search on the surrogate, right before the SUT simulation of the
+%   round: no SUT simulation is started once the elapsed time reaches the
+%   timeout. A round whose search ends after the timeout is abandoned
+%   without SUT simulation (results.run(ii).abandonedRound); it is not
+%   counted in nTests and selectedSpec. The time of a run can exceed the
+%   timeout by at most one abstraction/refinement and search, or one SUT
+%   simulation started before the timeout.
 %
 % INPUTS :
 %
@@ -82,6 +86,11 @@
 %         results.run(ii).absrefAction{t} : 'abstract' or 'refine' in round t
 %         results.run(ii).timedOut       : true if the run stopped because of
 %                                           the timeout with specifications left
+%         results.run(ii).abandonedRound : [] or, if a round was abandoned
+%                                           because of the timeout before its
+%                                           SUT simulation, a struct with the
+%                                           selected specification (spec) and
+%                                           the action (abstract/refine)
 %
 %   - inputs : inputs{k} is a falsifying input of phis{k} (from the first run
 %       that falsified it), NaN if phis{k} was not falsified.
@@ -185,6 +194,7 @@ function [results,inputs] = aristeo_multi_prop(model, init_cond, input_range, cp
            results.run(ii).selectedSpec=zeros(1,aristeo_options.n_refinement_rounds);
            results.run(ii).absrefAction=cell(1,aristeo_options.n_refinement_rounds);
            results.run(ii).timedOut=false;
+           results.run(ii).abandonedRound=[];
            %% FIRST CHECK
            checktic=tic;
            [sigData,hs,robustness,simtime]=firstcheck(model,init_cond,phis{1},specpreds{1},TotSimTime, input_range, cp_array, aristeo_options);
@@ -268,6 +278,13 @@ function [results,inputs] = aristeo_multi_prop(model, init_cond, input_range, cp
 
                     if(aristeo_options.dispinfoaristeo==1)
                         disp(strcat("Surrogate Robustness ==> ",num2str(surrogaterobustness)));
+                    end
+                    %% MULTI-SPEC: no SUT simulation after the timeout
+                    if toc(executiontimetic)>=timeout
+                        results.run(ii).abandonedRound=struct('spec',cur,'action',results.run(ii).absrefAction{t});
+                        results.run(ii).selectedSpec(t)=0;
+                        results.run(ii).absrefAction{t}=[];
+                        break;
                     end
                     checktic=tic;
                     %% CHECK

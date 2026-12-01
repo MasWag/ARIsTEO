@@ -132,11 +132,36 @@ function test_multi_spec()
     pass('T10 robustness 0 at the initial simulation (seed %d): falsified at test %d', ...
          seed, R.falsifiedAtTest);
 
+    %% 11. no SUT simulation after the timeout, also when it expires during the search
+    % slow_sm_function/sm_function.m slows each evaluation of the surrogate, so that
+    % the timeout expires during the search of the first round.
+    global ARISTEO_TEST_SM_DELAY ARISTEO_TEST_SUT_STARTS ARISTEO_TEST_TIC %#ok<GVMIS>
+    here = fileparts(mfilename('fullpath'));
+    addpath(fullfile(here, 'slow_sm_function'));
+    cleanup = onCleanup(@() rmpath(fullfile(here, 'slow_sm_function')));
+    assert(strcmp(fileparts(which('sm_function')), fullfile(here, 'slow_sm_function')));
+    ARISTEO_TEST_SM_DELAY = 0.2;        % 20 evaluations per round: about 4 s per search
+    ARISTEO_TEST_SUT_STARTS = [];
+    ARISTEO_TEST_TIC = tic;
+    R = run_multi({A, D}, 1000, 3, [], 2, @logged_lag_sut);
+    ARISTEO_TEST_SM_DELAY = 0;
+    clear cleanup;
+    check_invariants(R);
+    assert(R.timedOut && R.nTests == 1, 'T11: only the initial simulation may run');
+    assert(~isempty(R.abandonedRound) && R.abandonedRound.spec == 1 && ...
+           strcmp(R.abandonedRound.action, 'abstract'), 'T11: the first round must be abandoned');
+    assert(numel(ARISTEO_TEST_SUT_STARTS) == 1, 'T11: SUT simulated %d times', numel(ARISTEO_TEST_SUT_STARTS));
+    assert(R.executiontime >= 2, 'T11: stopped before the timeout');
+    pass('T11 timeout during the search: round abandoned before the SUT simulation (%.1fs)', R.executiontime);
+
     fprintf('ALL MULTI-SPEC TESTS PASSED\n');
 end
 
-function R = run_multi(phis, n_rounds, seed, preds_override, timeout)
+function R = run_multi(phis, n_rounds, seed, preds_override, timeout, model_override)
     [model, init_cond, input_range, cp_array, preds, TotSimTime, opt] = lag_setup(n_rounds);
+    if nargin >= 6
+        model = model_override;
+    end
     if nargin >= 4 && ~isempty(preds_override)
         preds = preds_override;
     end
@@ -149,6 +174,13 @@ function R = run_multi(phis, n_rounds, seed, preds_override, timeout)
     R.inputs = inputs;
     R.phis = results.phis;
     R.n_rounds = n_rounds;
+end
+
+function [T, XT, YT, LT, CLG, GRD] = logged_lag_sut(X0, simT, TU, U)
+% lag_sut, recording the time at which each simulation starts
+    global ARISTEO_TEST_SUT_STARTS ARISTEO_TEST_TIC %#ok<GVMIS>
+    ARISTEO_TEST_SUT_STARTS(end + 1) = toc(ARISTEO_TEST_TIC);
+    [T, XT, YT, LT, CLG, GRD] = lag_sut(X0, simT, TU, U);
 end
 
 function u = initial_u(seed, cp_array, input_range)
