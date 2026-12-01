@@ -86,11 +86,29 @@
 %         results.run(ii).absrefAction{t} : 'abstract' or 'refine' in round t
 %         results.run(ii).timedOut       : true if the run stopped because of
 %                                           the timeout with specifications left
+%         results.run(ii).absrefStatus{t} : 'ok', or 'failed' if the
+%                                           abstraction (no surrogate) or the
+%                                           refinement (estimation error; the
+%                                           previous surrogate is kept) failed
+%                                           in round t
+%         results.run(ii).absrefError{t} : the error message of a failed
+%                                           refinement, '' otherwise
+%         results.run(ii).surrogateStable(t) : 1 if the surrogate searched in
+%                                           round t is stable, 0 if not (then
+%                                           the search uses one evaluation),
+%                                           NaN if not checked (as in
+%                                           falsification.m)
+%         results.run(ii).surrogateEvaluations(t) : the number of evaluations
+%                                           of the surrogate in the search of
+%                                           round t
 %         results.run(ii).abandonedRound : [] or, if a round was abandoned
 %                                           because of the timeout before its
 %                                           SUT simulation, a struct with the
-%                                           selected specification (spec) and
-%                                           the action (abstract/refine)
+%                                           selected specification (spec), the
+%                                           action (abstract/refine), its
+%                                           status, surrogateStable, and
+%                                           surrogateEvaluations
+%   These diagnostics do not change the search.
 %
 %   - inputs : inputs{k} is a falsifying input of phis{k} (from the first run
 %       that falsified it), NaN if phis{k} was not falsified.
@@ -122,6 +140,7 @@ function [results,inputs] = aristeo_multi_prop(model, init_cond, input_range, cp
     global simtime;
     global aristeo_options_backup;
     global abstractedmodel;
+    global aristeo_surrogate_evaluations;
 
     %% MULTI-SPEC: list of specifications and their predicates, timeout
     if nargin<9 || isempty(timeout)
@@ -195,6 +214,10 @@ function [results,inputs] = aristeo_multi_prop(model, init_cond, input_range, cp
            results.run(ii).absrefAction=cell(1,aristeo_options.n_refinement_rounds);
            results.run(ii).timedOut=false;
            results.run(ii).abandonedRound=[];
+           results.run(ii).absrefStatus=cell(1,aristeo_options.n_refinement_rounds);
+           results.run(ii).absrefError=cell(1,aristeo_options.n_refinement_rounds);
+           results.run(ii).surrogateStable=NaN(1,aristeo_options.n_refinement_rounds);
+           results.run(ii).surrogateEvaluations=zeros(1,aristeo_options.n_refinement_rounds);
            %% FIRST CHECK
            checktic=tic;
            [sigData,hs,robustness,simtime]=firstcheck(model,init_cond,phis{1},specpreds{1},TotSimTime, input_range, cp_array, aristeo_options);
@@ -250,10 +273,22 @@ function [results,inputs] = aristeo_multi_prop(model, init_cond, input_range, cp
                         [data, abstractedmodel,X0, idOptions]=abstract(model,init_cond,input_range,cp_array,TotSimTime,sigData,hs,aristeo_options);
                         done=true;
                         results.run(ii).absrefAction{t}='abstract';
+                        if has_surrogate(abstractedmodel)
+                            results.run(ii).absrefStatus{t}='ok';
+                        else
+                            results.run(ii).absrefStatus{t}='failed';
+                        end
+                        results.run(ii).absrefError{t}='';
                     else
                         %% REFINEMENT
-                        [data, abstractedmodel]=refine(data, abstractedmodel,aristeo_options, idOptions);
+                        [data, abstractedmodel, refineOk, refineMessage]=refine(data, abstractedmodel,aristeo_options, idOptions);
                         results.run(ii).absrefAction{t}='refine';
+                        if refineOk
+                            results.run(ii).absrefStatus{t}='ok';
+                        else
+                            results.run(ii).absrefStatus{t}='failed';
+                        end
+                        results.run(ii).absrefError{t}=refineMessage;
                     end
 
 
@@ -269,7 +304,13 @@ function [results,inputs] = aristeo_multi_prop(model, init_cond, input_range, cp
                     falsificationtimetic=tic;
                     aristeo_options=aristeo_options_backup;
                     %% FALSIFICATION
+                   results.run(ii).surrogateStable(t)=surrogate_stability(abstractedmodel);
+                   if isempty(aristeo_surrogate_evaluations)
+                       aristeo_surrogate_evaluations=0;
+                   end
+                   evaluationsBefore=aristeo_surrogate_evaluations;
                    [input,surrogaterobustness,X0,UPoint,done]=falsification(abstractedmodel,init_cond, input_range, cp_array, phi, preds, TotSimTime,done,aristeo_options);
+                   results.run(ii).surrogateEvaluations(t)=aristeo_surrogate_evaluations-evaluationsBefore;
 
                     searchTime=searchTime+toc(searchtic);
 
@@ -281,9 +322,16 @@ function [results,inputs] = aristeo_multi_prop(model, init_cond, input_range, cp
                     end
                     %% MULTI-SPEC: no SUT simulation after the timeout
                     if toc(executiontimetic)>=timeout
-                        results.run(ii).abandonedRound=struct('spec',cur,'action',results.run(ii).absrefAction{t});
+                        results.run(ii).abandonedRound=struct('spec',cur,'action',results.run(ii).absrefAction{t}, ...
+                            'status',results.run(ii).absrefStatus{t}, ...
+                            'surrogateStable',results.run(ii).surrogateStable(t), ...
+                            'surrogateEvaluations',results.run(ii).surrogateEvaluations(t));
                         results.run(ii).selectedSpec(t)=0;
                         results.run(ii).absrefAction{t}=[];
+                        results.run(ii).absrefStatus{t}=[];
+                        results.run(ii).absrefError{t}=[];
+                        results.run(ii).surrogateStable(t)=NaN;
+                        results.run(ii).surrogateEvaluations(t)=0;
                         break;
                     end
                     checktic=tic;
@@ -340,6 +388,28 @@ function [results,inputs] = aristeo_multi_prop(model, init_cond, input_range, cp
                 inputs{k}=results.run(ii).bestInputs{k};
                 break;
             end
+        end
+    end
+end
+
+%% MULTI-SPEC: diagnostics (they do not change the search)
+function b=has_surrogate(abstractedmodel)
+% false if the abstraction returned no surrogate (empty or NaN), as tested
+% by falsification.m
+    b=~(isempty(abstractedmodel) || (isnumeric(abstractedmodel) && any(isnan(abstractedmodel(:)))));
+end
+
+function s=surrogate_stability(abstractedmodel)
+% 1 or 0 if falsification.m checks the stability of the surrogate (and then
+% searches an unstable one with one evaluation), NaN otherwise
+    s=NaN;
+    v=ver('Matlab');
+    if ~isa(abstractedmodel,'idnlarx') && ~isa(abstractedmodel,'idnlhw') && ~isequal(v.Version,'7.11') ...
+            && has_surrogate(abstractedmodel)
+        try
+            s=double(isstable(abstractedmodel));
+        catch
+            s=NaN;
         end
     end
 end

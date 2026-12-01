@@ -154,6 +154,28 @@ function test_multi_spec()
     assert(R.executiontime >= 2, 'T11: stopped before the timeout');
     pass('T11 timeout during the search: round abandoned before the SUT simulation (%.1fs)', R.executiontime);
 
+    %% 12. diagnostics of the abstraction/refinement and of the search on the surrogate
+    R = run_multi({A, B}, 15, 3);
+    check_invariants(R);
+    rounds = nnz(R.selectedSpec);
+    assert(all(ismember(R.absrefStatus(1:rounds), {'ok', 'failed'})), 'T12: missing absrefStatus');
+    assert(all(cellfun(@isempty, R.absrefStatus(rounds+1:end))), 'T12: absrefStatus after the last round');
+    assert(all(ismember(R.surrogateStable(1:rounds), [0 1])), 'T12: stability not recorded');
+    assert(all(R.surrogateEvaluations(1:rounds) >= 1 & ...
+               R.surrogateEvaluations(1:rounds) <= 20), 'T12: surrogate evaluations out of range');
+    assert(all(R.surrogateEvaluations(R.surrogateStable(1:rounds) == 0) == 1), ...
+           'T12: an unstable surrogate must be searched with one evaluation');
+    % a failed refinement is reported, and the surrogate is kept
+    [~,~,~,~,~,~,opt] = lag_setup(1);
+    data = merge(iddata(randn(50, 1), randn(50, 1), 0.1), iddata(randn(50, 1), randn(50, 1), 0.1));
+    wrong = ssest(iddata(randn(50, 2), randn(50, 1), 0.1), 1);   % two outputs, data has one
+    ws = warning('off', 'all');
+    [~, kept, ok, message] = refine(data, wrong, opt, []);
+    warning(ws);
+    assert(~ok && ~isempty(message) && isequal(kept, wrong), 'T12: a failed refinement must be reported');
+    pass('T12 diagnostics: %d rounds, %s, %d surrogate evaluations', rounds, ...
+         strjoin(unique(R.absrefStatus(1:rounds)), '/'), sum(R.surrogateEvaluations));
+
     fprintf('ALL MULTI-SPEC TESTS PASSED\n');
 end
 

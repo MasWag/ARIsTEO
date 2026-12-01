@@ -26,6 +26,13 @@ function [T, XT, YT, LT, CLG, Guards] = sm_function(X0,simT,TU,U)
 %         Some of these will be empty, depending on the type of system being simulated. E.g. if it's a simulink model,
 %         at least CLG, LT and GRD will be empty.
 global abstractedmodel;
+% the number of evaluations of the surrogate model (reported by
+% aristeo_multi_prop; it does not affect the search)
+global aristeo_surrogate_evaluations;
+if isempty(aristeo_surrogate_evaluations)
+    aristeo_surrogate_evaluations=0;
+end
+aristeo_surrogate_evaluations=aristeo_surrogate_evaluations+1;
 XT=[];
 LT=[];
 CLG=[];

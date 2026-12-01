@@ -4,7 +4,7 @@
 % SPDX-License-Identifier: GPL-2.0-or-later
 % Authors: see Authors.txt
 
-function [data, abstractedmodel]=refine(data, abstractedmodel, aristeo_options, idOptions)
+function [data, abstractedmodel, ok, message]=refine(data, abstractedmodel, aristeo_options, idOptions)
 % REFINE performs the refinement step to build a surrogate model using the
 % previously generated data and SM
 % INPUTS:
@@ -18,8 +18,13 @@ function [data, abstractedmodel]=refine(data, abstractedmodel, aristeo_options, 
 % OUTPUTs:
 % - data: the data after reconstruction inputs and outputs data.
 % - abstractedmodel: the refined surrogate model
+% - ok: false if the estimation failed; the surrogate model is then returned
+%       unchanged (as before, the error message is only shown as a warning)
+% - message: the error message of a failed estimation, '' otherwise
     global absreftime;
     absreftimetic=tic;
+    ok=true;
+    message='';
     data = misdata(data);
     % pem refines an ARX model (idpoly) with the options of polyest, and
     % rejects the options of arx ("Unrecognized method, property, or field
@@ -39,6 +44,8 @@ function [data, abstractedmodel]=refine(data, abstractedmodel, aristeo_options, 
         end
     catch e
         warning(e.message);
+        ok=false;
+        message=e.message;
     end
     absreftime=toc(absreftimetic);
 end
