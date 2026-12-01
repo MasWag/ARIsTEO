@@ -198,8 +198,12 @@ function [results,inputs] = aristeo_multi_prop(model, init_cond, input_range, cp
            for k=1:nspecs
                results.run(ii).bestRobs(k)=robs(k);
                results.run(ii).bestInputs{k}=sigData;
-               % same criterion as the original initial check
-               if robs(k)<=0
+               % same criterion as in the refinement rounds (fals_at_zero).
+               % The original initial check of aristeo (robustness<=0)
+               % ignores fals_at_zero: with fals_at_zero==0, a specification
+               % with robustness 0 would no longer be searched although it is
+               % not falsified.
+               if ((aristeo_options.fals_at_zero==1 && robs(k)<=0)||(aristeo_options.fals_at_zero==0 && robs(k)<0))
                    results.run(ii).falsified(k)=true;
                    results.run(ii).falsifiedAtTest(k)=1;
                    results.run(ii).falsifiedAtTime(k)=toc(executiontimetic);

@@ -114,6 +114,24 @@ function test_multi_spec()
     assert(~R.timedOut && all(R.falsified), 'T9: a large timeout must not change the result');
     pass('T9 timeout: %d rounds in %.1fs with timeout 3s', rounds, t9time);
 
+    %% 10. fals_at_zero = 0 also applies to the initial simulation
+    % Z: y <= 0. y(0) = 0, so a constant input u <= 0 gives robustness exactly 0
+    % (not a falsification with fals_at_zero = 0); only u > 0 falsifies Z.
+    Z = '[]_[0,5] z';
+    [~,~,~,~,preds] = lag_setup(1);
+    preds(6).str = 'z'; preds(6).A = 1; preds(6).b = 0;
+    [~,~,input_range,cp_array] = lag_setup(1);
+    seed = find(arrayfun(@(s) initial_u(s, cp_array, input_range) <= 0, 1:100), 1);
+    assert(~isempty(seed), 'T10: no seed with a nonpositive initial input');
+    R = run_multi({Z}, 15, seed, preds);
+    check_invariants(R);
+    assert(~(R.falsified && R.falsifiedAtTest == 1), ...
+        'T10: robustness 0 of the initial simulation must not count as a falsification');
+    assert(R.selectedSpec(1) == 1, 'T10: Z must still be searched after the initial simulation');
+    assert(R.falsified && R.bestRobs < 0, 'T10: Z must be falsified later with negative robustness');
+    pass('T10 robustness 0 at the initial simulation (seed %d): falsified at test %d', ...
+         seed, R.falsifiedAtTest);
+
     fprintf('ALL MULTI-SPEC TESTS PASSED\n');
 end
 
@@ -131,6 +149,13 @@ function R = run_multi(phis, n_rounds, seed, preds_override, timeout)
     R.inputs = inputs;
     R.phis = results.phis;
     R.n_rounds = n_rounds;
+end
+
+function u = initial_u(seed, cp_array, input_range)
+% The constant input of the initial simulation of aristeo_multi_prop for seed
+% (firstcheck draws it with generateUPoint when there is no initial condition).
+    rng(seed);
+    u = generateUPoint(cp_array, input_range);
 end
 
 function check_invariants(R)
@@ -155,7 +180,9 @@ function check_invariants(R)
     end
     % bookkeeping consistency
     assert(isequal(R.falsified, ~isnan(R.falsifiedAtTest)), 'falsified/falsifiedAtTest mismatch');
-    assert(all(R.bestRobs(R.falsified) < 0 | R.falsifiedAtTest(R.falsified) == 1), 'falsified spec without negative robustness');
+    % lag_setup uses fals_at_zero = 0: falsification needs negative robustness,
+    % also for the initial simulation
+    assert(all(R.bestRobs(R.falsified) < 0), 'falsified spec without negative robustness');
     assert(all(R.bestRobs(~R.falsified) >= 0), 'unfalsified spec with negative robustness');
     for k = 1:n
         assert(R.falsified(k) == ~(isnumeric(R.inputs{k}) && isscalar(R.inputs{k}) && isnan(R.inputs{k})), ...
